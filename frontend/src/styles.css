@@ -1,0 +1,23 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", "Segoe UI", sans-serif;
+}
+
+:root {
+  color: #f4f4f5;
+  background: #09090b;
+  font-family: var(--font-sans);
+}
+
+* { box-sizing: border-box; }
+
+body { margin: 0; min-width: 320px; min-height: 100vh; }
+
+button, textarea { font: inherit; }
+
+.app-shell {
+  background:
+    radial-gradient(circle at 58% -18%, rgb(124 58 237 / 0.16), transparent 36rem),
+    #09090b;
+}

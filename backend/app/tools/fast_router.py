@@ -21,11 +21,17 @@ class FastToolRouter:
     _YOUTUBE = re.compile(r"\b(?:youtube|video|videos)\b", flags=re.IGNORECASE)
     _GITHUB = re.compile(r"\b(?:github|repositories|repository|repos?)\b", flags=re.IGNORECASE)
     _WIKIPEDIA = re.compile(r"^\s*(?:who|what)\s+(?:is|was|are|were)\s+", flags=re.IGNORECASE)
+    _CASUAL_MESSAGE = re.compile(
+        r"^\s*(?:hi|hello|hey|hiya|yo|good\s+(?:morning|afternoon|evening)|thanks|thank\s+you|how\s+are\s+you|what\s+can\s+you\s+do)[!?.\s]*$",
+        flags=re.IGNORECASE,
+    )
 
     def plan(self, user_message: str, available_tools: set[str]) -> AgentPlan | None:
         query = user_message.strip()
         if not query:
             return AgentPlan(complete=True, reasoning="Empty message does not require tools.")
+        if self._CASUAL_MESSAGE.fullmatch(query):
+            return AgentPlan(complete=True, reasoning="Casual conversation does not require external information.")
         if self._CURRENT_DATE.search(query):
             return AgentPlan(complete=True, reasoning="The server date is already available in the response prompt.")
         if self._YOUTUBE.search(query) and "youtube" in available_tools:

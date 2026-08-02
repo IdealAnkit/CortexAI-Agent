@@ -133,6 +133,7 @@ Use a native function/tool call for the next action whenever the provider suppor
 
 Rules:
 - If evidence is sufficient to answer, return complete=true and no tool_calls.
+- Never call a tool for greetings, acknowledgements, casual conversation, or general capability questions. A tool call must be directly necessary for the user's actual request; never substitute an unrelated query such as "current events".
 - If information is missing and a tool can obtain or calculate it, return complete=false with the next tool call(s).
 - Choose exactly one next tool call whenever a tool is needed. Never schedule a second call that depends on the first call's result; inspect the observation and plan again.
 - Use calculator only with a fully concrete, safe mathematical expression. Never put prose, names, variables, ISO dates, or code in its expression. Convert a known date to the required numeric values first.

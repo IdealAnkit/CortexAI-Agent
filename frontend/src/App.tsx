@@ -83,12 +83,12 @@ export function App() {
       setMessages((current) => current.map((message) => (
         message.id === assistantMessage.id ? { ...message, sources: metadata.sources, toolExecutions: metadata.toolExecutions, toolStatus: undefined } : message
       )));
-      if (chatMode === "documents") {
+      if (chatMode === "documents" || metadata.toolExecutions.length > 0) {
         const savedChat = await getChat(threadId);
         const savedAssistant = savedChat.messages.at(-1);
         if (savedAssistant?.role === "assistant") {
           setMessages((current) => current.map((message) => (
-            message.id === assistantMessage.id ? { ...message, contexts: savedAssistant.contexts, toolExecutions: savedAssistant.tool_executions } : message
+            message.id === assistantMessage.id ? { ...message, sources: savedAssistant.sources, contexts: savedAssistant.contexts, toolExecutions: savedAssistant.tool_executions } : message
           )));
         }
       }

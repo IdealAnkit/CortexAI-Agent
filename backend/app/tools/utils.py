@@ -18,7 +18,8 @@ def append_tool_context(messages: list[BaseMessage], executions: Iterable[ToolEx
     instruction = (
         "Agent tool observations for the current user request follow. Use successful results as fresh context, "
         "cite their URLs when useful, and do not claim a failed tool returned information. "
-        "If the observations establish a range or uncertainty, explain it clearly.\n"
+        "If the observations establish a range or uncertainty, explain it clearly. "
+        "The tools have already run: write the final answer in plain language and never write a tool call.\n"
         f"<tool_results>{rendered}</tool_results>"
     )
     if messages and messages[-1].type == "human":

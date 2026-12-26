@@ -1,6 +1,10 @@
-# CortexAI-Agent — Phase 1
+# CortexAI-Agent
 
-CortexAI-Agent Phase 1 is a streaming web chatbot built with React, FastAPI, and LangChain. It intentionally keeps conversations stateless so that memory, RAG, tools, workflows, authentication, and persistence can be added behind clear boundaries in later phases.
+CortexAI-Agent is a streaming AI chatbot built with React, FastAPI, LangChain, and LangGraph. It can search the web, use a calculator, and answer questions about your PDFs with page citations.
+
+**Live demo:** https://cortex-ai-agent-delta.vercel.app
+
+Chats, documents, and vectors are stored in Postgres with pgvector. Each browser gets a random ID, so visitors only see their own chats and PDFs. This is a public demo without login, so please do not upload private files.
 
 ## Project layout
 
@@ -49,13 +53,11 @@ LLM_MODEL=gpt-4.1-mini
 # Leave blank for OpenAI. Set this for an OpenAI-compatible provider.
 LLM_BASE_URL=
 MEMORY_MAX_MESSAGES=20
-DATABASE_PATH=data/cortexai.db
-UPLOAD_DIR=storage/documents
-MAX_UPLOAD_SIZE=26214400
+# Postgres with the pgvector extension
+DATABASE_URL=postgresql://user:password@host/database
+MAX_UPLOAD_SIZE=4194304
 CHUNK_SIZE=1000
 CHUNK_OVERLAP=200
-CHROMA_PATH=data/chroma
-COLLECTION_NAME=documents
 EMBEDDING_PROVIDER=openai
 EMBEDDING_MODEL=text-embedding-3-small
 # Optional; inherits LLM_API_KEY and LLM_BASE_URL when omitted.
@@ -123,6 +125,8 @@ Open the URL Vite prints, normally `http://localhost:5173`.
 
 ## API
 
+Every request except `/health` needs an `X-Visitor-ID` header with a UUID. The site creates one per browser. `/health` also checks the database.
+
 ### `POST /chat`
 
 ```json
@@ -163,22 +167,22 @@ To limit document chat to specific PDFs, include their IDs from `GET /documents`
 
 When `document_ids` is omitted or empty, CortexAI-Agent searches all completed documents.
 
-Document mode generates a query embedding, retrieves up to `TOP_K` relevant chunks from the existing persistent Chroma collection, and streams a grounded answer. The sources are available in the `X-RAG-Sources` response header for streaming and in the JSON `sources` field for `POST /chat`. When no indexed context meets `MIN_SIMILARITY_SCORE`, CortexAI-Agent responds: `I couldn't find that information in your uploaded documents.`
+Document mode generates a query embedding, retrieves up to `TOP_K` relevant chunks from pgvector, and streams a grounded answer. The sources are available in the `X-RAG-Sources` response header for streaming and in the JSON `sources` field for `POST /chat`. Document mode never uses web tools, so questions about a PDF are not sent to search sites. When the documents do not contain the answer, CortexAI-Agent responds: `I couldn't find that information in your uploaded documents.`
 
 ### Saved chats
 
-- `GET /chats` lists saved conversations, newest first.
+- `GET /chats` lists your saved conversations, newest first.
 - `POST /chats` creates an empty saved chat.
 - `GET /chats/{thread_id}` returns a chat and its stored messages.
 - `DELETE /chats/{thread_id}` permanently removes a saved chat and its messages.
 
 ### Document indexing (Phase 2.1)
 
-- `POST /upload/pdf` accepts one PDF as multipart form-data under the `file` field (maximum 25 MB), saves it locally, loads its pages, splits text, creates embeddings, and stores vectors in persistent Chroma.
+- `POST /upload/pdf` accepts one PDF as multipart form-data under the `file` field (maximum 4 MB), loads its pages, splits text, creates embeddings, and stores the text and vectors in Postgres. The PDF file itself is not kept.
 - `GET /documents` lists document metadata and indexing status.
 - `GET /documents/{id}` returns one document's metadata.
-- `GET /documents/{id}/chunks` returns every stored chunk with its order, page, character count, and text for the local chunk viewer.
-- `DELETE /documents/{id}` removes the PDF, SQLite metadata, and its Chroma vectors.
+- `GET /documents/{id}/chunks` returns every stored chunk with its order, page, character count, and text for the chunk viewer.
+- `DELETE /documents/{id}` removes the document with its text and vectors.
 
 Embedding providers are selected through `EMBEDDING_PROVIDER`. `openai` supports an OpenAI-compatible embeddings endpoint through `EMBEDDING_BASE_URL`. `huggingface_api` uses the Hugging Face Inference client with the `hf-inference` provider; configure its token in `EMBEDDING_API_KEY` and leave `EMBEDDING_BASE_URL` blank. Add future provider adapters in `backend/app/rag/embeddings.py` without modifying the ingestion flow.
 
@@ -205,8 +209,10 @@ The preparation graph runs before a streaming response starts, preserving the ex
 Phase 4 adds a registry-driven tool layer to the existing LangGraph preparation graph. It keeps the `/chat` and `/chat/stream` request bodies unchanged, so normal chat, document chat, streaming, memory, and document citations continue to work as before.
 
 ```text
-START → Load Conversation → Select Mode → Retrieve Documents (document mode)
-      → Tool Decision → Tool Execution → Build Prompt → Generate → Save → Stream → END
+START → Load Conversation → Select Mode
+      ├─ Normal    → Tool Decision → Tool Execution → Build Prompt ─┐
+      └─ Documents → Retrieve Documents → Build Document Prompt ───┤
+                                Generate → Save → Stream → END ←───┘
 ```
 
 The tool registry is created once in `api/dependencies.py`. Each provider validates its Pydantic input, performs an availability check, uses a timeout, caps result sizes, and returns a serializable execution record. The available providers are:
@@ -220,7 +226,7 @@ The tool registry is created once in `api/dependencies.py`. Each provider valida
 
 Set `ENABLE_TOOLS=false` to retain the original LLM/RAG-only behavior. Individual `ENABLE_*` flags disable only their matching provider. Tavily falls back to DuckDuckGo whenever possible. Provider failures are stored as a non-fatal tool record; the graph continues and the model receives only safe, bounded result data.
 
-Tool metadata is saved per assistant message in SQLite: tool name, validated input, bounded output, sources, elapsed time, fallback source, and error state. It is returned from `GET /chats/{thread_id}` as `tool_executions`, appears after a chat is reopened, and is included in `POST /chat` responses. For streams the same data is supplied in the exposed `X-Tool-Executions` JSON header, alongside the existing `X-RAG-Sources` header.
+Tool metadata is saved per assistant message: tool name, validated input, bounded output, sources, elapsed time, fallback source, and error state. It is returned from `GET /chats/{thread_id}` as `tool_executions`, appears after a chat is reopened, and is included in `POST /chat` responses. For streams it is supplied in the exposed `X-Tool-Executions` JSON header without the tool output, alongside the existing `X-RAG-Sources` header.
 
 Tools are selected by a planner LLM, not by question-specific routes. It uses native LangChain tool calling when the configured OpenAI-compatible provider supports it and falls back to validated JSON planning otherwise. After each execution, the planner receives the bounded observation and can either request the next dependent tool or mark the evidence sufficient for the final-answer model. `AGENT_PLANNER_MODEL` can point to a stronger tool-capable model while normal response generation keeps using `LLM_MODEL`. `AGENT_MAX_STEPS` and `AGENT_MAX_TOOL_CALLS_PER_STEP` are safety limits that prevent loops, timeouts, and unbounded API cost; they do not encode business rules for individual questions.
 
@@ -250,10 +256,18 @@ Example `POST /chat` response additions:
 
 ## Architecture
 
-`api` contains transport concerns only. It validates requests and delegates to `services.ChatService`, which orchestrates the chat use case. `llm` owns prompts and construction of the LangChain `ChatOpenAI` client. `repositories/ConversationRepository` persists a bounded message history and chat metadata per thread in SQLite, and is the replaceable persistence boundary for a future multi-user store.
+`api` contains transport concerns only. It validates requests and delegates to `services.ChatService`, which orchestrates the chat use case. `llm` owns prompts and construction of the LangChain `ChatOpenAI` client. `repositories/ConversationRepository` persists a bounded message history and chat metadata per thread in Postgres. Every query is limited to one visitor.
 
-The frontend lists saved chats in the sidebar and loads their full history when selected. Choose **New chat** to create another saved thread. SQLite data is persisted at `DATABASE_PATH`, but is currently shared by the single local application user; authentication and user-scoped storage are future work.
+The frontend lists saved chats in the sidebar and loads their full history when selected. Choose **New chat** to create another saved thread. Chats belong to the browser that made them; clearing the browser data starts fresh. Accounts and login are future work.
 
-The RAG module separates retrieval (`rag/retriever.py`), prompt construction (`rag/prompt.py`), and generation (`rag/generator.py`). The LangGraph module owns execution state, conditional routing, memory loading, prompt construction, generation, persistence, and streaming. Citations and retrieved contexts are saved with assistant messages in SQLite, so they reappear when a saved chat is reopened.
+The RAG module separates retrieval (`rag/retriever.py`), prompt construction (`rag/prompt.py`), and generation (`rag/generator.py`). The LangGraph module owns execution state, conditional routing, memory loading, prompt construction, generation, persistence, and streaming. Citations and retrieved contexts are saved with assistant messages, so they reappear when a saved chat is reopened.
 
-Future phases can add source adapters for GitHub, Notion, Confluence, Office files, Markdown, and web search without changing the document-chat pipeline. LangGraph, agents, tool calling, hybrid retrieval, reranking, authentication, and multi-user support remain out of scope.
+## Hosting
+
+- **API:** a Vercel project with the root directory `backend`. Vercel finds the FastAPI app in `app/main.py`.
+- **Site:** a Vercel project with the root directory `frontend`. `VITE_API_BASE_URL` points to the API.
+- **Database:** Neon Postgres. The tables are created when the API first starts.
+
+Set `FRONTEND_ORIGINS` in the API project to the address of the site. Daily limits (`DAILY_*`) stop visitors from using up the AI key.
+
+Hybrid retrieval, reranking, and accounts are possible next steps.

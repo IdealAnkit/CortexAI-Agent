@@ -32,8 +32,11 @@ class WikipediaTool(BaseTool[SearchInput]):
 
     async def _execute(self, arguments: SearchInput) -> tuple[list[dict[str, Any]], list[ToolSource]]:
         def load() -> list[Any]:
+            import wikipedia
             from langchain_community.utilities import WikipediaAPIWrapper
 
+            # Wikipedia refuses requests that use a default library name.
+            wikipedia.set_user_agent("CortexAI-Agent-demo/1.0")
             return WikipediaAPIWrapper(top_k_results=1, doc_content_chars_max=1_600).load(arguments.query)
 
         documents = await asyncio.to_thread(load)

@@ -1,18 +1,16 @@
 from __future__ import annotations
 
 import asyncio
-import json
-import sqlite3
 from collections import defaultdict
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
-from pathlib import Path
-from threading import RLock
 from uuid import UUID
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
 
 from app.rag.types import RetrievedContext, SourceCitation
 from app.tools.schemas import ToolExecution
@@ -33,98 +31,12 @@ class ConversationDetail:
 
 
 class ConversationRepository:
-    """SQLite-backed chat threads for the current local user.
+    """Postgres-backed chat threads. Every read and write is limited to one visitor."""
 
-    This is the persistence boundary for a future authenticated, multi-user
-    repository. It stores only user and assistant text messages in Phase 1.
-    """
-
-    def __init__(self, database_path: str, max_messages: int) -> None:
-        path = Path(database_path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self._connection = sqlite3.connect(path, check_same_thread=False)
-        self._connection.row_factory = sqlite3.Row
-        self._database_lock = RLock()
+    def __init__(self, pool: ConnectionPool, max_messages: int) -> None:
+        self._pool = pool
         self._thread_locks: defaultdict[UUID, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._max_messages = max_messages
-        self._initialize()
-
-    def _initialize(self) -> None:
-        with self._database_lock:
-            self._connection.executescript(
-                """
-                PRAGMA foreign_keys = ON;
-
-                CREATE TABLE IF NOT EXISTS conversations (
-                    thread_id TEXT PRIMARY KEY,
-                    title TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS messages (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    thread_id TEXT NOT NULL,
-                    role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
-                    content TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    FOREIGN KEY (thread_id) REFERENCES conversations(thread_id) ON DELETE CASCADE
-                );
-
-                CREATE INDEX IF NOT EXISTS idx_messages_thread_id ON messages(thread_id, id);
-                CREATE INDEX IF NOT EXISTS idx_conversations_updated_at ON conversations(updated_at DESC);
-
-                CREATE TABLE IF NOT EXISTS message_sources (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    message_id INTEGER NOT NULL,
-                    document_id TEXT NOT NULL,
-                    filename TEXT NOT NULL,
-                    page INTEGER NOT NULL,
-                    UNIQUE(message_id, document_id, page),
-                    FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
-                );
-
-                CREATE INDEX IF NOT EXISTS idx_message_sources_message_id ON message_sources(message_id);
-
-                CREATE TABLE IF NOT EXISTS message_contexts (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    message_id INTEGER NOT NULL,
-                    document_id TEXT NOT NULL,
-                    filename TEXT NOT NULL,
-                    page INTEGER NOT NULL,
-                    chunk_order INTEGER NOT NULL,
-                    text TEXT NOT NULL,
-                    UNIQUE(message_id, chunk_order),
-                    FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
-                );
-
-                CREATE INDEX IF NOT EXISTS idx_message_contexts_message_id ON message_contexts(message_id);
-
-                CREATE TABLE IF NOT EXISTS message_tool_executions (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    message_id INTEGER NOT NULL,
-                    tool_order INTEGER NOT NULL,
-                    tool_name TEXT NOT NULL,
-                    display_name TEXT NOT NULL,
-                    input_json TEXT NOT NULL,
-                    output_json TEXT NOT NULL,
-                    sources_json TEXT NOT NULL,
-                    execution_time_ms REAL NOT NULL,
-                    success INTEGER NOT NULL,
-                    error TEXT,
-                    fallback_from TEXT,
-                    UNIQUE(message_id, tool_order),
-                    FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
-                );
-
-                CREATE INDEX IF NOT EXISTS idx_message_tool_executions_message_id ON message_tool_executions(message_id);
-                """
-            )
-            self._connection.commit()
-
-    def close(self) -> None:
-        with self._database_lock:
-            self._connection.close()
 
     @asynccontextmanager
     async def thread_lock(self, thread_id: UUID) -> AsyncIterator[None]:
@@ -132,118 +44,55 @@ class ConversationRepository:
         async with self._thread_locks[thread_id]:
             yield
 
-    def create(self, thread_id: UUID) -> ConversationSummary:
+    def create(self, visitor_id: UUID, thread_id: UUID) -> ConversationSummary:
         now = self._now()
-        with self._database_lock:
-            self._connection.execute(
-                "INSERT OR IGNORE INTO conversations (thread_id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-                (str(thread_id), "New chat", now.isoformat(), now.isoformat()),
+        with self._pool.connection() as connection:
+            connection.execute(
+                "INSERT INTO conversations (thread_id, visitor_id, title, created_at, updated_at) VALUES (%s, %s, %s, %s, %s)",
+                (thread_id, visitor_id, "New chat", now, now),
             )
-            self._connection.commit()
-        return self.get(thread_id).summary  # type: ignore[union-attr]
+        return ConversationSummary(thread_id=thread_id, title="New chat", created_at=now, updated_at=now)
 
-    def get(self, thread_id: UUID) -> ConversationDetail | None:
-        with self._database_lock:
-            conversation = self._connection.execute(
-                "SELECT thread_id, title, created_at, updated_at FROM conversations WHERE thread_id = ?", (str(thread_id),)
+    def belongs_to_other_visitor(self, visitor_id: UUID, thread_id: UUID) -> bool:
+        with self._pool.connection() as connection:
+            row = connection.execute("SELECT visitor_id FROM conversations WHERE thread_id = %s", (thread_id,)).fetchone()
+        return row is not None and row["visitor_id"] != visitor_id
+
+    def get(self, visitor_id: UUID, thread_id: UUID) -> ConversationDetail | None:
+        with self._pool.connection() as connection:
+            conversation = connection.execute(
+                "SELECT thread_id, title, created_at, updated_at FROM conversations WHERE thread_id = %s AND visitor_id = %s",
+                (thread_id, visitor_id),
             ).fetchone()
             if conversation is None:
                 return None
-            rows = self._connection.execute(
-                "SELECT id, role, content FROM messages WHERE thread_id = ? ORDER BY id", (str(thread_id),)
+            rows = connection.execute(
+                "SELECT role, content, sources, contexts, tool_executions FROM messages WHERE thread_id = %s ORDER BY id",
+                (thread_id,),
             ).fetchall()
-            source_rows = self._connection.execute(
-                """
-                SELECT message_id, document_id, filename, page
-                FROM message_sources
-                WHERE message_id IN (SELECT id FROM messages WHERE thread_id = ?)
-                ORDER BY id
-                """,
-                (str(thread_id),),
-            ).fetchall()
-            context_rows = self._connection.execute(
-                """
-                SELECT message_id, document_id, filename, page, chunk_order, text
-                FROM message_contexts
-                WHERE message_id IN (SELECT id FROM messages WHERE thread_id = ?)
-                ORDER BY chunk_order
-                """,
-                (str(thread_id),),
-            ).fetchall()
-            tool_rows = self._connection.execute(
-                """
-                SELECT message_id, tool_name, display_name, input_json, output_json, sources_json,
-                       execution_time_ms, success, error, fallback_from
-                FROM message_tool_executions
-                WHERE message_id IN (SELECT id FROM messages WHERE thread_id = ?)
-                ORDER BY tool_order
-                """,
-                (str(thread_id),),
-            ).fetchall()
+        return ConversationDetail(
+            summary=ConversationSummary(**conversation),
+            messages=[self._message_from_row(row) for row in rows],
+        )
 
-        sources_by_message: defaultdict[int, list[SourceCitation]] = defaultdict(list)
-        for source in source_rows:
-            sources_by_message[source["message_id"]].append(
-                SourceCitation(document_id=UUID(source["document_id"]), filename=source["filename"], page=source["page"])
-            )
-        contexts_by_message: defaultdict[int, list[RetrievedContext]] = defaultdict(list)
-        for context in context_rows:
-            contexts_by_message[context["message_id"]].append(
-                RetrievedContext(
-                    document_id=UUID(context["document_id"]),
-                    filename=context["filename"],
-                    page=context["page"],
-                    chunk_order=context["chunk_order"],
-                    text=context["text"],
-                )
-            )
-        tools_by_message: defaultdict[int, list[ToolExecution]] = defaultdict(list)
-        for tool in tool_rows:
-            tools_by_message[tool["message_id"]].append(
-                ToolExecution.model_validate(
-                    {
-                        "tool_name": tool["tool_name"],
-                        "display_name": tool["display_name"],
-                        "input": json.loads(tool["input_json"]),
-                        "output": json.loads(tool["output_json"]),
-                        "sources": json.loads(tool["sources_json"]),
-                        "execution_time_ms": tool["execution_time_ms"],
-                        "success": bool(tool["success"]),
-                        "error": tool["error"],
-                        "fallback_from": tool["fallback_from"],
-                    }
-                )
-            )
-        messages: list[BaseMessage] = [
-            HumanMessage(content=row["content"])
-            if row["role"] == "user"
-            else AIMessage(
-                content=row["content"],
-                additional_kwargs={
-                    "sources": sources_by_message[row["id"]],
-                    "contexts": contexts_by_message[row["id"]],
-                    "tool_executions": tools_by_message[row["id"]],
-                },
-            )
-            for row in rows
-        ]
-        return ConversationDetail(summary=self._summary_from_row(conversation), messages=messages)
-
-    def list(self) -> list[ConversationSummary]:
-        with self._database_lock:
-            rows = self._connection.execute(
-                "SELECT thread_id, title, created_at, updated_at FROM conversations ORDER BY updated_at DESC"
+    def list(self, visitor_id: UUID) -> list[ConversationSummary]:
+        with self._pool.connection() as connection:
+            rows = connection.execute(
+                "SELECT thread_id, title, created_at, updated_at FROM conversations WHERE visitor_id = %s ORDER BY updated_at DESC",
+                (visitor_id,),
             ).fetchall()
-        return [self._summary_from_row(row) for row in rows]
+        return [ConversationSummary(**row) for row in rows]
 
-    def delete(self, thread_id: UUID) -> bool:
-        with self._database_lock:
-            cursor = self._connection.execute("DELETE FROM conversations WHERE thread_id = ?", (str(thread_id),))
-            self._connection.commit()
+    def delete(self, visitor_id: UUID, thread_id: UUID) -> bool:
+        with self._pool.connection() as connection:
+            cursor = connection.execute(
+                "DELETE FROM conversations WHERE thread_id = %s AND visitor_id = %s", (thread_id, visitor_id)
+            )
         return cursor.rowcount > 0
 
     def append_turn(
         self,
+        visitor_id: UUID,
         thread_id: UUID,
         user_message: str,
         assistant_message: str,
@@ -252,98 +101,75 @@ class ConversationRepository:
         tool_executions: list[ToolExecution] | None = None,
     ) -> None:
         now = self._now()
-        with self._database_lock:
-            conversation = self._connection.execute(
-                "SELECT title FROM conversations WHERE thread_id = ?", (str(thread_id),)
+        title = self._title_from_message(user_message)
+        with self._pool.connection() as connection:
+            saved = connection.execute(
+                """
+                INSERT INTO conversations (thread_id, visitor_id, title, created_at, updated_at) VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT (thread_id) DO UPDATE SET
+                    title = CASE WHEN conversations.title = 'New chat' THEN EXCLUDED.title ELSE conversations.title END,
+                    updated_at = EXCLUDED.updated_at
+                WHERE conversations.visitor_id = EXCLUDED.visitor_id
+                RETURNING thread_id
+                """,
+                (thread_id, visitor_id, title, now, now),
             ).fetchone()
-            if conversation is None:
-                title = self._title_from_message(user_message)
-                self._connection.execute(
-                    "INSERT INTO conversations (thread_id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-                    (str(thread_id), title, now.isoformat(), now.isoformat()),
-                )
-            else:
-                title = self._title_from_message(user_message) if conversation["title"] == "New chat" else conversation["title"]
-                self._connection.execute(
-                    "UPDATE conversations SET title = ?, updated_at = ? WHERE thread_id = ?",
-                    (title, now.isoformat(), str(thread_id)),
-                )
-
-            self._connection.execute(
-                "INSERT INTO messages (thread_id, role, content, created_at) VALUES (?, ?, ?, ?)",
-                (str(thread_id), "user", user_message, now.isoformat()),
+            if saved is None:
+                raise ValueError("Chat not found.")
+            connection.execute(
+                "INSERT INTO messages (thread_id, role, content, created_at) VALUES (%s, 'user', %s, %s)",
+                (thread_id, self._clean(user_message), now),
             )
-            assistant_cursor = self._connection.execute(
-                "INSERT INTO messages (thread_id, role, content, created_at) VALUES (?, ?, ?, ?)",
-                (str(thread_id), "assistant", assistant_message, now.isoformat()),
+            connection.execute(
+                """
+                INSERT INTO messages (thread_id, role, content, sources, contexts, tool_executions, created_at)
+                VALUES (%s, 'assistant', %s, %s, %s, %s, %s)
+                """,
+                (
+                    thread_id,
+                    self._clean(assistant_message),
+                    Jsonb(self._clean([asdict(source) | {"document_id": str(source.document_id)} for source in sources or []])),
+                    Jsonb(self._clean([asdict(context) | {"document_id": str(context.document_id)} for context in contexts or []])),
+                    Jsonb(self._clean([execution.model_dump(mode="json") for execution in tool_executions or []])),
+                    now,
+                ),
             )
-            if sources:
-                self._connection.executemany(
-                    "INSERT OR IGNORE INTO message_sources (message_id, document_id, filename, page) VALUES (?, ?, ?, ?)",
-                    [(assistant_cursor.lastrowid, str(source.document_id), source.filename, source.page) for source in sources],
+            connection.execute(
+                """
+                DELETE FROM messages WHERE thread_id = %s AND id NOT IN (
+                    SELECT id FROM messages WHERE thread_id = %s ORDER BY id DESC LIMIT %s
                 )
-            if contexts:
-                self._connection.executemany(
-                    """
-                    INSERT OR REPLACE INTO message_contexts
-                    (message_id, document_id, filename, page, chunk_order, text) VALUES (?, ?, ?, ?, ?, ?)
-                    """,
-                    [
-                        (assistant_cursor.lastrowid, str(context.document_id), context.filename, context.page, context.chunk_order, context.text)
-                        for context in contexts
-                    ],
-                )
-            if tool_executions:
-                self._connection.executemany(
-                    """
-                    INSERT INTO message_tool_executions
-                    (message_id, tool_order, tool_name, display_name, input_json, output_json, sources_json,
-                     execution_time_ms, success, error, fallback_from)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    [
-                        (
-                            assistant_cursor.lastrowid,
-                            index,
-                            execution.tool_name,
-                            execution.display_name,
-                            json.dumps(execution.input, ensure_ascii=False),
-                            json.dumps(execution.output, ensure_ascii=False),
-                            json.dumps([source.model_dump(mode="json") for source in execution.sources], ensure_ascii=False),
-                            execution.execution_time_ms,
-                            int(execution.success),
-                            execution.error,
-                            execution.fallback_from,
-                        )
-                        for index, execution in enumerate(tool_executions)
-                    ],
-                )
-            self._trim_messages(thread_id)
-            self._connection.commit()
-
-    def _trim_messages(self, thread_id: UUID) -> None:
-        self._connection.execute(
-            """
-            DELETE FROM messages
-            WHERE thread_id = ? AND id NOT IN (
-                SELECT id FROM messages WHERE thread_id = ? ORDER BY id DESC LIMIT ?
+                """,
+                (thread_id, thread_id, self._max_messages),
             )
-            """,
-            (str(thread_id), str(thread_id), self._max_messages),
-        )
 
     @staticmethod
-    def _summary_from_row(row: sqlite3.Row) -> ConversationSummary:
-        return ConversationSummary(
-            thread_id=UUID(row["thread_id"]),
-            title=row["title"],
-            created_at=datetime.fromisoformat(row["created_at"]),
-            updated_at=datetime.fromisoformat(row["updated_at"]),
+    def _message_from_row(row: dict) -> BaseMessage:
+        if row["role"] == "user":
+            return HumanMessage(content=row["content"])
+        return AIMessage(
+            content=row["content"],
+            additional_kwargs={
+                "sources": [SourceCitation(**source | {"document_id": UUID(source["document_id"])}) for source in row["sources"]],
+                "contexts": [RetrievedContext(**context | {"document_id": UUID(context["document_id"])}) for context in row["contexts"]],
+                "tool_executions": [ToolExecution.model_validate(execution) for execution in row["tool_executions"]],
+            },
         )
+
+    @classmethod
+    def _clean(cls, value):
+        """Postgres text cannot hold NUL characters, which some web pages and PDFs contain."""
+        if isinstance(value, str):
+            return value.replace("\x00", "")
+        if isinstance(value, dict):
+            return {key: cls._clean(item) for key, item in value.items()}
+        if isinstance(value, Sequence):
+            return [cls._clean(item) for item in value]
+        return value
 
     @staticmethod
     def _title_from_message(message: str) -> str:
-        return " ".join(message.split())[:60] or "New chat"
+        return " ".join(message.replace("\x00", "").split())[:60] or "New chat"
 
     @staticmethod
     def _now() -> datetime:

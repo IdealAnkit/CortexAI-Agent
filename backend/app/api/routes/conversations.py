@@ -2,7 +2,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, status
 
-from app.api.dependencies import ConversationRepositoryDependency
+from app.api.dependencies import ConversationRepositoryDependency, VisitorDependency
 from app.repositories.conversations import ConversationDetail, ConversationSummary
 from app.schemas.chat import ToolExecutionResponse
 from app.schemas.conversation import ConversationDetailResponse, ConversationMessageResponse, ConversationSummaryResponse
@@ -12,27 +12,27 @@ router = APIRouter(prefix="/chats", tags=["chats"])
 
 
 @router.get("", response_model=list[ConversationSummaryResponse])
-async def list_chats(conversations: ConversationRepositoryDependency) -> list[ConversationSummaryResponse]:
-    return [_summary_response(conversation) for conversation in conversations.list()]
+def list_chats(conversations: ConversationRepositoryDependency, visitor_id: VisitorDependency) -> list[ConversationSummaryResponse]:
+    return [_summary_response(conversation) for conversation in conversations.list(visitor_id)]
 
 
 @router.post("", response_model=ConversationDetailResponse, status_code=status.HTTP_201_CREATED)
-async def create_chat(conversations: ConversationRepositoryDependency) -> ConversationDetailResponse:
-    summary = conversations.create(uuid4())
+def create_chat(conversations: ConversationRepositoryDependency, visitor_id: VisitorDependency) -> ConversationDetailResponse:
+    summary = conversations.create(visitor_id, uuid4())
     return ConversationDetailResponse(**_summary_response(summary).model_dump(), messages=[])
 
 
 @router.get("/{thread_id}", response_model=ConversationDetailResponse)
-async def get_chat(thread_id: UUID, conversations: ConversationRepositoryDependency) -> ConversationDetailResponse:
-    conversation = conversations.get(thread_id)
+def get_chat(thread_id: UUID, conversations: ConversationRepositoryDependency, visitor_id: VisitorDependency) -> ConversationDetailResponse:
+    conversation = conversations.get(visitor_id, thread_id)
     if conversation is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chat not found.")
     return _detail_response(conversation)
 
 
 @router.delete("/{thread_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_chat(thread_id: UUID, conversations: ConversationRepositoryDependency) -> None:
-    if not conversations.delete(thread_id):
+def delete_chat(thread_id: UUID, conversations: ConversationRepositoryDependency, visitor_id: VisitorDependency) -> None:
+    if not conversations.delete(visitor_id, thread_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chat not found.")
 
 

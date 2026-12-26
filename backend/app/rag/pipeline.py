@@ -6,7 +6,6 @@ from uuid import UUID
 from langchain_core.messages import BaseMessage
 
 from app.rag.prompt import build_rag_messages
-from app.rag.retriever import DocumentRetriever
 from app.rag.types import RetrievedContext, SourceCitation
 
 logger = logging.getLogger(__name__)
@@ -24,14 +23,6 @@ class RAGPreparation:
 
 class RAGPipeline:
     """Turns a document question into an LLM-ready, grounded prompt."""
-
-    def __init__(self, retriever: DocumentRetriever) -> None:
-        self._retriever = retriever
-
-    async def prepare(self, question: str, history: Sequence[BaseMessage]) -> RAGPreparation:
-        logger.info("Preparing RAG prompt.")
-        documents = await self._retriever.retrieve(question)
-        return self.prepare_from_documents(question, history, documents)
 
     @classmethod
     def prepare_from_documents(cls, question: str, history: Sequence[BaseMessage], documents: Sequence[object]) -> RAGPreparation:
@@ -54,7 +45,7 @@ class RAGPipeline:
                 source = SourceCitation(
                     document_id=UUID(str(metadata["document_id"])),
                     filename=str(metadata.get("filename", "Document")),
-                    page=int(metadata.get("page_number", 0)) + 1,
+                    page=int(metadata["page_number"]),
                 )
             except (KeyError, TypeError, ValueError):
                 logger.warning("Skipping retrieved document with incomplete citation metadata.")
@@ -73,7 +64,7 @@ class RAGPipeline:
                     RetrievedContext(
                         document_id=UUID(str(metadata["document_id"])),
                         filename=str(metadata.get("filename", "Document")),
-                        page=int(metadata.get("page_number", 0)) + 1,
+                        page=int(metadata["page_number"]),
                         chunk_order=chunk_order,
                         text=str(text),
                     )

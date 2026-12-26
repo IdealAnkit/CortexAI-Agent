@@ -54,6 +54,9 @@ def create_embedding_provider(settings: Settings) -> EmbeddingProvider:
             model=settings.embedding_model,
             api_key=api_key,
             base_url=settings.embedding_base_url or settings.llm_base_url or None,
+            # Send plain text in small groups: Gemini does not accept token lists or more than 100 texts.
+            check_embedding_ctx_length=False,
+            chunk_size=100,
         )
 
     if provider in {"huggingface", "huggingface_api", "hf-inference", "hf_inference"}:

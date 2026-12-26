@@ -10,6 +10,7 @@ from app.tools.schemas import ToolCall, ToolExecution
 
 
 class GraphState(TypedDict, total=False):
+    visitor_id: UUID
     thread_id: UUID
     chat_mode: ChatMode
     selected_document_ids: list[UUID]

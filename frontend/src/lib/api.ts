@@ -1,4 +1,21 @@
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
+const VISITOR_ID_KEY = "cortexai_visitor_id";
+
+// A random ID per browser, so each visitor only sees their own chats and documents.
+function getVisitorId(): string {
+  let id = localStorage.getItem(VISITOR_ID_KEY);
+  if (!id) {
+    id = crypto.randomUUID();
+    localStorage.setItem(VISITOR_ID_KEY, id);
+  }
+  return id;
+}
+
+function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  headers.set("X-Visitor-ID", getVisitorId());
+  return fetch(`${API_BASE_URL}${path}`, { ...init, headers });
+}
 
 export interface ConversationSummary {
   thread_id: string;
@@ -88,7 +105,7 @@ export async function streamChat(
   documentIds: string[],
   onChunk: (chunk: string) => void,
 ): Promise<StreamChatMetadata> {
-  const response = await fetch(`${API_BASE_URL}/chat/stream`, {
+  const response = await apiFetch("/chat/stream", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ message, thread_id: threadId, mode, document_ids: documentIds }),
@@ -155,41 +172,41 @@ function isToolExecution(value: unknown): value is ToolExecution {
 }
 
 export async function listChats(): Promise<ConversationSummary[]> {
-  const response = await fetch(`${API_BASE_URL}/chats`);
+  const response = await apiFetch("/chats");
   if (!response.ok) throw await toError(response);
   return response.json() as Promise<ConversationSummary[]>;
 }
 
 export async function createChat(): Promise<ConversationDetail> {
-  const response = await fetch(`${API_BASE_URL}/chats`, { method: "POST" });
+  const response = await apiFetch("/chats", { method: "POST" });
   if (!response.ok) throw await toError(response);
   return response.json() as Promise<ConversationDetail>;
 }
 
 export async function getChat(threadId: string): Promise<ConversationDetail> {
-  const response = await fetch(`${API_BASE_URL}/chats/${threadId}`);
+  const response = await apiFetch(`/chats/${threadId}`);
   if (!response.ok) throw await toError(response);
   return response.json() as Promise<ConversationDetail>;
 }
 
 export async function deleteChat(threadId: string): Promise<void> {
-  const response = await fetch(`${API_BASE_URL}/chats/${threadId}`, { method: "DELETE" });
+  const response = await apiFetch(`/chats/${threadId}`, { method: "DELETE" });
   if (!response.ok) throw await toError(response);
 }
 
 export async function listDocuments(): Promise<IndexedDocument[]> {
-  const response = await fetch(`${API_BASE_URL}/documents`);
+  const response = await apiFetch("/documents");
   if (!response.ok) throw await toError(response);
   return response.json() as Promise<IndexedDocument[]>;
 }
 
 export async function deleteDocument(documentId: string): Promise<void> {
-  const response = await fetch(`${API_BASE_URL}/documents/${documentId}`, { method: "DELETE" });
+  const response = await apiFetch(`/documents/${documentId}`, { method: "DELETE" });
   if (!response.ok) throw await toError(response);
 }
 
 export async function getDocumentChunks(documentId: string): Promise<DocumentChunk[]> {
-  const response = await fetch(`${API_BASE_URL}/documents/${documentId}/chunks`);
+  const response = await apiFetch(`/documents/${documentId}/chunks`);
   if (!response.ok) throw await toError(response);
   return response.json() as Promise<DocumentChunk[]>;
 }
@@ -200,12 +217,18 @@ export function uploadPdf(file: File, onProgress: (percent: number) => void): Pr
     const formData = new FormData();
     formData.append("file", file);
     request.open("POST", `${API_BASE_URL}/upload/pdf`);
+    request.setRequestHeader("X-Visitor-ID", getVisitorId());
     request.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100));
     };
     request.onerror = () => reject(new Error("Network error while uploading the PDF."));
     request.onload = () => {
-      const body = JSON.parse(request.responseText || "{}") as UploadDocumentResult & ErrorPayload;
+      let body = {} as UploadDocumentResult & ErrorPayload;
+      try {
+        body = JSON.parse(request.responseText || "{}");
+      } catch {
+        // The hosting platform can answer with plain text, for example when a file is too large.
+      }
       if (request.status >= 200 && request.status < 300) resolve(body);
       else reject(new Error(body.detail ?? "PDF upload failed."));
     };

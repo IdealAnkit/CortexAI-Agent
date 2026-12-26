@@ -45,8 +45,9 @@ class CortexGraph:
         self._preparation = self._build_preparation_graph(dependencies)
         self._execution = self._build_execution_graph(dependencies)
 
-    async def prepare(self, thread_id: UUID, message: str, mode: ChatMode, document_ids: list[UUID] | None = None) -> GraphState:
+    async def prepare(self, visitor_id: UUID, thread_id: UUID, message: str, mode: ChatMode, document_ids: list[UUID] | None = None) -> GraphState:
         initial_state: GraphState = {
+            "visitor_id": visitor_id,
             "thread_id": thread_id,
             "user_message": message,
             "chat_mode": mode,
@@ -88,24 +89,24 @@ class CortexGraph:
         graph.add_conditional_edges(
             "tool_decision",
             route_tool_decision,
-            {"execute": "tool_execution", "normal": "build_normal_prompt", "document": "build_document_prompt"},
+            {"execute": "tool_execution", "normal": "build_normal_prompt"},
         )
         graph.add_conditional_edges(
             "tool_execution",
             route_after_tool_execution,
-            {"continue": "tool_decision", "normal": "build_normal_prompt", "document": "build_document_prompt"},
+            {"continue": "tool_decision", "normal": "build_normal_prompt"},
         )
         graph.add_edge("build_normal_prompt", END)
 
         if dependencies.retriever is not None and dependencies.rag_pipeline is not None:
             graph.add_node("retrieve_documents", RetrieveDocumentsNode(dependencies.retriever))
-            graph.add_node("build_document_prompt", BuildDocumentPromptNode(dependencies.rag_pipeline, dependencies.tool_result_max_characters))
-            graph.add_edge("retrieve_documents", "tool_decision")
+            graph.add_node("build_document_prompt", BuildDocumentPromptNode(dependencies.rag_pipeline))
+            # Document chat answers only from the PDF, so questions about it are never sent to web tools.
+            graph.add_edge("retrieve_documents", "build_document_prompt")
             graph.add_edge("build_document_prompt", END)
         else:
             graph.add_node("retrieve_documents", DisabledDocumentChatNode())
-            graph.add_node("build_document_prompt", DisabledDocumentChatNode())
-            graph.add_edge("retrieve_documents", "tool_decision")
+            graph.add_edge("retrieve_documents", END)
         return graph.compile(name="cortex-preparation")
 
     @staticmethod
@@ -122,8 +123,8 @@ class CortexGraph:
 
 
 def route_tool_decision(state: GraphState) -> str:
-    return "execute" if state.get("tool_calls") else route_chat_mode(state)
+    return "execute" if state.get("tool_calls") else "normal"
 
 
 def route_after_tool_execution(state: GraphState) -> str:
-    return "continue" if state.get("continue_after_tool_execution") else route_chat_mode(state)
+    return "continue" if state.get("continue_after_tool_execution") else "normal"

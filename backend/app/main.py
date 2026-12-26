@@ -1,26 +1,27 @@
+import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+import psycopg
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from psycopg_pool import PoolTimeout
 
-from app.api.dependencies import get_conversation_repository, get_document_repository, get_vector_store
+from app.api.dependencies import get_database_pool
 from app.api.routes.chat import router as chat_router
 from app.api.routes.conversations import router as conversations_router
 from app.api.routes.documents import router as documents_router
 from app.core.config import get_settings
+from app.repositories.usage import DailyLimitReached
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    repository = get_conversation_repository()
-    document_repository = get_document_repository()
-    vector_store = get_vector_store()
-    try:
-        yield
-    finally:
-        repository.close()
-        document_repository.close()
-        vector_store.close()
+    yield
+    if get_database_pool.cache_info().currsize:
+        get_database_pool().close()
 
 
 def create_app() -> FastAPI:
@@ -31,7 +32,7 @@ def create_app() -> FastAPI:
         allow_origins=settings.cors_origins,
         allow_credentials=False,
         allow_methods=["POST", "GET", "DELETE"],
-        allow_headers=["Content-Type"],
+        allow_headers=["Content-Type", "X-Visitor-ID"],
         expose_headers=["X-Thread-ID", "X-RAG-Sources", "X-Tool-Executions"],
     )
     application.include_router(chat_router)
@@ -39,8 +40,20 @@ def create_app() -> FastAPI:
     application.include_router(documents_router)
 
     @application.get("/health", tags=["health"])
-    async def health_check() -> dict[str, str]:
-        return {"status": "ok"}
+    def health_check() -> dict[str, str]:
+        with get_database_pool().connection() as connection:
+            connection.execute("SELECT 1")
+        return {"status": "ok", "database": "ok"}
+
+    @application.exception_handler(DailyLimitReached)
+    async def daily_limit_reached(_: Request, error: DailyLimitReached) -> JSONResponse:
+        return JSONResponse({"detail": str(error)}, status_code=429)
+
+    @application.exception_handler(PoolTimeout)
+    @application.exception_handler(psycopg.OperationalError)
+    async def database_unavailable(_: Request, error: Exception) -> JSONResponse:
+        logger.error("Database unavailable: %s", type(error).__name__)
+        return JSONResponse({"detail": "The database is not reachable right now. Please try again in a minute."}, status_code=503)
 
     return application
 

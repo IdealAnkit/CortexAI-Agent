@@ -14,7 +14,7 @@ class RetrieveDocumentsNode:
     async def __call__(self, state: GraphState) -> GraphState:
         started_at = node_started("RetrieveDocumentsNode")
         try:
-            documents = await self._retriever.retrieve(state["user_message"], state.get("selected_document_ids"))
+            documents = await self._retriever.retrieve(state["visitor_id"], state["user_message"], state.get("selected_document_ids"))
         except Exception as error:
             logger.exception("RetrieveDocumentsNode failed; continuing with no document context.")
             node_completed("RetrieveDocumentsNode", started_at, error=type(error).__name__)

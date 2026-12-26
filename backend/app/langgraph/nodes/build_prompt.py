@@ -21,9 +21,8 @@ class BuildNormalPromptNode:
 
 
 class BuildDocumentPromptNode:
-    def __init__(self, pipeline: RAGPipeline, tool_result_max_characters: int) -> None:
+    def __init__(self, pipeline: RAGPipeline) -> None:
         self._pipeline = pipeline
-        self._tool_result_max_characters = tool_result_max_characters
 
     async def __call__(self, state: GraphState) -> GraphState:
         started_at = node_started("BuildDocumentPromptNode")
@@ -32,7 +31,7 @@ class BuildDocumentPromptNode:
         )
         node_completed("BuildDocumentPromptNode", started_at, sources=len(preparation.sources), contexts=len(preparation.contexts))
         return {
-            "prompt": append_tool_context(preparation.messages or [], state.get("tool_executions", []), self._tool_result_max_characters),
+            "prompt": preparation.messages or [],
             "sources": preparation.sources,
             "contexts": preparation.contexts,
             "fallback_response": preparation.fallback_response,

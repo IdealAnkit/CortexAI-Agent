@@ -15,13 +15,17 @@ class Settings(BaseSettings):
     llm_temperature: float = Field(default=0.7, ge=0, le=2)
     llm_timeout_seconds: float = Field(default=60, gt=0)
     memory_max_messages: int = Field(default=20, ge=2)
-    database_path: str = "data/cortexai.db"
-    upload_dir: str = "storage/documents"
-    max_upload_size: int = Field(default=25 * 1024 * 1024, gt=0)
+    database_url: str = ""
+    # Vercel accepts request bodies up to 4.5 MB.
+    max_upload_size: int = Field(default=4 * 1024 * 1024, gt=0)
+    max_document_chunks: int = Field(default=300, gt=0)
+    # Free-demo limits per day, so strangers cannot use up the AI key.
+    daily_messages_per_visitor: int = Field(default=30, ge=0)
+    daily_messages_total: int = Field(default=200, ge=0)
+    daily_uploads_per_visitor: int = Field(default=5, ge=0)
+    daily_uploads_total: int = Field(default=30, ge=0)
     chunk_size: int = Field(default=1000, gt=0)
     chunk_overlap: int = Field(default=200, ge=0)
-    chroma_path: str = "data/chroma"
-    collection_name: str = "documents"
     embedding_provider: str = "openai"
     embedding_model: str = "text-embedding-3-small"
     embedding_api_key: str = ""

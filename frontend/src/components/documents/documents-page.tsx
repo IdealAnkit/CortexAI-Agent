@@ -5,7 +5,7 @@ import { CheckCircle2, ChevronDown, ChevronUp, FileText, FolderOpen, Layers3, Tr
 import { Button } from "@/components/ui/button";
 import { deleteDocument, getDocumentChunks, listDocuments, type DocumentChunk, type IndexedDocument, uploadPdf } from "@/lib/api";
 
-const MAX_FILE_SIZE = 25 * 1024 * 1024;
+const MAX_FILE_SIZE = 4 * 1024 * 1024;
 
 function formatFileSize(size: number): string {
   return `${(size / 1024 / 1024).toFixed(size < 1024 * 1024 ? 1 : 2)} MB`;
@@ -53,7 +53,7 @@ export function DocumentsPage() {
       return;
     }
     if (file.size > MAX_FILE_SIZE) {
-      setError("The PDF exceeds the 25 MB upload limit.");
+      setError("The PDF exceeds the 4 MB upload limit.");
       return;
     }
 
@@ -128,7 +128,7 @@ export function DocumentsPage() {
         <div onDragOver={(event) => { event.preventDefault(); setIsDragging(true); }} onDragLeave={() => setIsDragging(false)} onDrop={handleDrop} className={`rounded-3xl border border-dashed p-8 text-center transition sm:p-12 ${isDragging ? "border-violet-400 bg-violet-500/10" : "border-white/[0.14] bg-zinc-900/65"}`}>
           <div className="mx-auto grid size-14 place-items-center rounded-2xl bg-violet-500/15 text-violet-300"><UploadCloud size={28} /></div>
           <h3 className="mt-4 font-semibold">Upload a PDF</h3>
-          <p className="mt-2 text-sm text-zinc-400">Drag and drop it here, or browse from your computer. Maximum file size: 25 MB.</p>
+          <p className="mt-2 text-sm text-zinc-400">Drag and drop it here, or browse from your computer. Maximum file size: 4 MB. This is a public demo, so please do not upload private files.</p>
           <input ref={inputRef} type="file" accept="application/pdf,.pdf" onChange={handleFileChange} className="hidden" />
           <Button type="button" onClick={() => inputRef.current?.click()} disabled={isUploading} className="mt-5 gap-2 rounded-xl"><FolderOpen size={17} /> Browse PDF</Button>
           {isUploading && <div className="mx-auto mt-6 max-w-sm text-left"><div className="mb-2 flex justify-between text-xs text-zinc-400"><span>Uploading and indexing...</span><span>{progress}%</span></div><div className="h-2 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-violet-500 transition-all" style={{ width: `${progress}%` }} /></div></div>}

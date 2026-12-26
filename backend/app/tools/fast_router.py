@@ -21,6 +21,9 @@ class FastToolRouter:
     _YOUTUBE = re.compile(r"\b(?:youtube|video|videos)\b", flags=re.IGNORECASE)
     _GITHUB = re.compile(r"\b(?:github|repositories|repository|repos?)\b", flags=re.IGNORECASE)
     _WIKIPEDIA = re.compile(r"^\s*(?:who|what)\s+(?:is|was|are|were)\s+", flags=re.IGNORECASE)
+    # A plain sum such as "What is 1234 * 57?", with at least one operator between numbers.
+    _ARITHMETIC = re.compile(r"^\s*(?:what(?:'s|\s+is)\s+|calculate\s+)?([\d\s.+*/%^()\-]*\d\s*[+*/%^\-]\s*[\d(][\d\s.+*/%^()\-]*?)\s*[=?.]*\s*$", flags=re.IGNORECASE)
+    _CONVERSATION = re.compile(r"\b(?:i|my|me|we|our|you|your|this|that|these|those|it)\b", flags=re.IGNORECASE)
     _CASUAL_MESSAGE = re.compile(
         r"^\s*(?:hi|hello|hey|hiya|yo|good\s+(?:morning|afternoon|evening)|thanks|thank\s+you|how\s+are\s+you|what\s+can\s+you\s+do)[!?.\s]*$",
         flags=re.IGNORECASE,
@@ -34,6 +37,14 @@ class FastToolRouter:
             return AgentPlan(complete=True, reasoning="Casual conversation does not require external information.")
         if self._CURRENT_DATE.search(query):
             return AgentPlan(complete=True, reasoning="The server date is already available in the response prompt.")
+        arithmetic = self._ARITHMETIC.fullmatch(query)
+        # Digits joined only by hyphens are more likely a date or a phone number.
+        if arithmetic and "calculator" in available_tools and not re.fullmatch(r"\d+(?:-\d+)+", query):
+            return AgentPlan(
+                complete=False,
+                tool_calls=[ToolCall(name="calculator", arguments={"expression": arithmetic.group(1).strip()})],
+                reasoning="Plain arithmetic.",
+            )
         if self._YOUTUBE.search(query) and "youtube" in available_tools:
             return self._single("youtube", query, "Clear request for YouTube videos.")
         if self._GITHUB.search(query) and "github" in available_tools:
@@ -42,8 +53,9 @@ class FastToolRouter:
             search_tool = "tavily" if "tavily" in available_tools else "duckduckgo" if "duckduckgo" in available_tools else None
             if search_tool is not None:
                 return self._single(search_tool, query, "Current or time-sensitive fact requires web search.")
-        if self._WIKIPEDIA.search(query) and "wikipedia" in available_tools:
-            return self._single("wikipedia", query, "Clear stable encyclopedia lookup.")
+        topic = self._WIKIPEDIA.sub("", query).strip(" ?.!")
+        if topic and topic != query.strip(" ?.!") and "wikipedia" in available_tools and not self._CONVERSATION.search(topic):
+            return self._single("wikipedia", topic, "Clear stable encyclopedia lookup.")
         return None
 
     @staticmethod

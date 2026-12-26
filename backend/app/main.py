@@ -5,12 +5,14 @@ import psycopg
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from openai import RateLimitError
 from psycopg_pool import PoolTimeout
 
 from app.api.dependencies import get_database_pool
 from app.api.routes.chat import router as chat_router
 from app.api.routes.conversations import router as conversations_router
 from app.api.routes.documents import router as documents_router
+from app.api.routes.chat import AI_BUSY_MESSAGE
 from app.core.config import get_settings
 from app.repositories.usage import DailyLimitReached
 
@@ -48,6 +50,11 @@ def create_app() -> FastAPI:
     @application.exception_handler(DailyLimitReached)
     async def daily_limit_reached(_: Request, error: DailyLimitReached) -> JSONResponse:
         return JSONResponse({"detail": str(error)}, status_code=429)
+
+    @application.exception_handler(RateLimitError)
+    async def ai_busy(_: Request, error: RateLimitError) -> JSONResponse:
+        logger.warning("AI provider rate limit reached.")
+        return JSONResponse({"detail": AI_BUSY_MESSAGE}, status_code=429)
 
     @application.exception_handler(PoolTimeout)
     @application.exception_handler(psycopg.OperationalError)

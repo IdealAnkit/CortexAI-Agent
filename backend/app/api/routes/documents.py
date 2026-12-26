@@ -1,6 +1,7 @@
 from uuid import UUID
 
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
+from openai import RateLimitError
 
 from app.api.dependencies import DocumentServiceDependency, VisitorDependency
 from app.repositories.documents import StoredDocument
@@ -20,7 +21,7 @@ async def upload_pdf(documents: DocumentServiceDependency, visitor_id: VisitorDe
         raise HTTPException(status_code=status.HTTP_507_INSUFFICIENT_STORAGE, detail="The PDF could not be saved.") from error
     except RuntimeError as error:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(error)) from error
-    except DailyLimitReached:
+    except (DailyLimitReached, RateLimitError):
         raise
     except Exception as error:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Document indexing failed. Please try again.") from error

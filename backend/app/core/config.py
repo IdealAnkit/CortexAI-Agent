@@ -18,7 +18,8 @@ class Settings(BaseSettings):
     database_url: str = ""
     # Vercel accepts request bodies up to 4.5 MB.
     max_upload_size: int = Field(default=4 * 1024 * 1024, gt=0)
-    max_document_chunks: int = Field(default=300, gt=0)
+    # The free Gemini plan embeds at most 100 chunks per minute.
+    max_document_chunks: int = Field(default=80, gt=0)
     # Free-demo limits per day, so strangers cannot use up the AI key.
     daily_messages_per_visitor: int = Field(default=30, ge=0)
     daily_messages_total: int = Field(default=200, ge=0)

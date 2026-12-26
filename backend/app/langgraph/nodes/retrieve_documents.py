@@ -1,5 +1,7 @@
 import logging
 
+from openai import RateLimitError
+
 from app.langgraph.state import GraphState
 from app.langgraph.utils import node_completed, node_started
 from app.rag.retriever import DocumentRetriever
@@ -15,10 +17,12 @@ class RetrieveDocumentsNode:
         started_at = node_started("RetrieveDocumentsNode")
         try:
             documents = await self._retriever.retrieve(state["visitor_id"], state["user_message"], state.get("selected_document_ids"))
+        except RateLimitError:
+            raise
         except Exception as error:
-            logger.exception("RetrieveDocumentsNode failed; continuing with no document context.")
-            node_completed("RetrieveDocumentsNode", started_at, error=type(error).__name__)
-            return {"retrieved_documents": [], "error": "Document retrieval failed."}
+            # Saying "not found in your documents" here would be wrong, because nothing was searched.
+            logger.exception("RetrieveDocumentsNode failed.")
+            raise RuntimeError("Document search is not available right now. Please try again in a minute.") from error
         node_completed("RetrieveDocumentsNode", started_at, documents=len(documents))
         return {"retrieved_documents": documents}
 

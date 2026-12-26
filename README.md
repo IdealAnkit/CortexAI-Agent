@@ -178,13 +178,13 @@ Document mode generates a query embedding, retrieves up to `TOP_K` relevant chun
 
 ### Document indexing (Phase 2.1)
 
-- `POST /upload/pdf` accepts one PDF as multipart form-data under the `file` field (maximum 4 MB), loads its pages, splits text, creates embeddings, and stores the text and vectors in Postgres. The PDF file itself is not kept.
+- `POST /upload/pdf` accepts one PDF as multipart form-data under the `file` field (maximum 4 MB and about 25 full pages), loads its pages, splits text, creates embeddings, and stores the text and vectors in Postgres. The PDF file itself is not kept.
 - `GET /documents` lists document metadata and indexing status.
 - `GET /documents/{id}` returns one document's metadata.
 - `GET /documents/{id}/chunks` returns every stored chunk with its order, page, character count, and text for the chunk viewer.
 - `DELETE /documents/{id}` removes the document with its text and vectors.
 
-Embedding providers are selected through `EMBEDDING_PROVIDER`. `openai` supports an OpenAI-compatible embeddings endpoint through `EMBEDDING_BASE_URL`. `huggingface_api` uses the Hugging Face Inference client with the `hf-inference` provider; configure its token in `EMBEDDING_API_KEY` and leave `EMBEDDING_BASE_URL` blank. Add future provider adapters in `backend/app/rag/embeddings.py` without modifying the ingestion flow.
+Embedding providers are selected through `EMBEDDING_PROVIDER`. `openai` supports an OpenAI-compatible embeddings endpoint through `EMBEDDING_BASE_URL`. The live demo uses the free `gemini-embedding-001` model this way. `huggingface_api` uses the Hugging Face Inference client with the `hf-inference` provider; configure its token in `EMBEDDING_API_KEY` and leave `EMBEDDING_BASE_URL` blank. Add future provider adapters in `backend/app/rag/embeddings.py` without modifying the ingestion flow.
 
 `SEARCH_TYPE` is currently limited to `similarity`. `TOP_K` controls the number of retrieved chunks (default 5), `MIN_SIMILARITY_SCORE` filters weak matches, and `ENABLE_RAG=false` disables document mode without changing normal chat.
 
@@ -200,7 +200,7 @@ START → Load Conversation → Select Mode
                             Generate Response → Save Memory → Stream Response → END
 ```
 
-The preparation graph runs before a streaming response starts, preserving the existing citation header. The execution graph emits the same plain text tokens consumed by the current frontend while the `GenerateResponse`, `SaveMemory`, and `StreamResponse` nodes complete. Retrieval failures safely produce the existing document-mode fallback instead of answering from outside the uploaded documents.
+The preparation graph runs before a streaming response starts, preserving the existing citation header. The execution graph emits the same plain text tokens consumed by the current frontend while the `GenerateResponse`, `SaveMemory`, and `StreamResponse` nodes complete. If document search fails, the user sees an error instead of an answer from outside the uploaded documents.
 
 `ENABLE_LANGGRAPH` defaults to `true` and should remain enabled for Phase 3. No frontend changes, database migrations, or API request changes are required for this migration.
 

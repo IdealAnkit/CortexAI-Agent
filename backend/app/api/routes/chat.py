@@ -26,10 +26,8 @@ async def chat(request: ChatRequest, chat_service: ChatServiceDependency, visito
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
     except RuntimeError as error:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(error)) from error
-    except DailyLimitReached:
+    except (DailyLimitReached, RateLimitError):
         raise
-    except RateLimitError as error:
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=AI_BUSY_MESSAGE) from error
     except Exception as error:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="The language model could not respond.") from error
 

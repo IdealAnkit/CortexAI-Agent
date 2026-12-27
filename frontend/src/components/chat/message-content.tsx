@@ -1,5 +1,8 @@
 import { Check, Copy } from "lucide-react";
 import { useState } from "react";
+import Markdown, { type Components } from "react-markdown";
+import remarkBreaks from "remark-breaks";
+import remarkGfm from "remark-gfm";
 
 interface TextBlock {
   type: "text";
@@ -19,6 +22,21 @@ interface MessageContentProps {
 }
 
 const CODE_FENCE_PATTERN = /```([^\r\n`]*)\r?\n([\s\S]*?)(?:```|$)/g;
+
+const MARKDOWN_COMPONENTS: Components = {
+  h1: ({ children }) => <h3 className="text-lg font-semibold">{children}</h3>,
+  h2: ({ children }) => <h3 className="text-base font-semibold">{children}</h3>,
+  h3: ({ children }) => <h4 className="font-semibold">{children}</h4>,
+  ul: ({ children }) => <ul className="list-disc space-y-1 pl-5">{children}</ul>,
+  ol: ({ children, start }) => <ol start={start} className="list-decimal space-y-1 pl-5">{children}</ol>,
+  a: ({ children, href }) => <a href={href} target="_blank" rel="noreferrer" className="break-words text-violet-300 hover:underline">{children}</a>,
+  // Show a link instead of loading pictures from other sites.
+  img: ({ alt, src }) => <a href={typeof src === "string" ? src : undefined} target="_blank" rel="noreferrer" className="text-violet-300 hover:underline">{alt || "Image"}</a>,
+  code: ({ children }) => <code className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[13px]">{children}</code>,
+  table: ({ children }) => <div className="overflow-x-auto"><table className="w-full text-left text-sm">{children}</table></div>,
+  th: ({ children }) => <th className="border-b border-white/15 px-2 py-1.5 font-semibold">{children}</th>,
+  td: ({ children }) => <td className="border-b border-white/[0.07] px-2 py-1.5 align-top">{children}</td>,
+};
 
 function parseContent(content: string): ContentBlock[] {
   const blocks: ContentBlock[] = [];
@@ -73,7 +91,11 @@ export function MessageContent({ content }: MessageContentProps) {
       {parseContent(content).map((block, index) => (
         block.type === "code"
           ? <CodeBlock key={`code-${index}`} {...block} />
-          : block.value && <span key={`text-${index}`} className="block whitespace-pre-wrap">{block.value}</span>
+          : block.value && (
+            <div key={`text-${index}`} className="space-y-3 break-words">
+              <Markdown remarkPlugins={[remarkGfm, remarkBreaks]} components={MARKDOWN_COMPONENTS}>{block.value}</Markdown>
+            </div>
+          )
       ))}
     </div>
   );

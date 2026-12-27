@@ -178,7 +178,7 @@ Document mode generates a query embedding, retrieves up to `TOP_K` relevant chun
 
 ### Document indexing (Phase 2.1)
 
-- `POST /upload/pdf` accepts one PDF as multipart form-data under the `file` field (maximum 4 MB and about 25 full pages), loads its pages, splits text, creates embeddings, and stores the text and vectors in Postgres. The PDF file itself is not kept.
+- `POST /upload/pdf` accepts one PDF as multipart form-data under the `file` field (maximum 4 MB and about 20 full pages), loads its pages, splits text, creates embeddings, and stores the text and vectors in Postgres. The PDF file itself is not kept.
 - `GET /documents` lists document metadata and indexing status.
 - `GET /documents/{id}` returns one document's metadata.
 - `GET /documents/{id}/chunks` returns every stored chunk with its order, page, character count, and text for the chunk viewer.

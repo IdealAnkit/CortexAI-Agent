@@ -170,7 +170,7 @@ export function App() {
           <div className="flex items-center gap-3">
             <Button variant="ghost" size="icon" onClick={() => setIsMobileSidebarOpen(true)} aria-label="Open chat history" className="md:hidden"><PanelLeftOpen size={19} /></Button>
             <div className="grid size-9 place-items-center rounded-xl bg-violet-500"><BrainCircuit size={20} /></div>
-            <div><p className="text-sm font-semibold">{view === "documents" ? "Documents" : "CortexAI-Agent"}</p><p className="hidden text-xs text-zinc-500 sm:block">{view === "documents" ? "Indexing workspace" : "Private local workspace"}</p></div>
+            <div><p className="text-sm font-semibold">{view === "documents" ? "Documents" : "CortexAI-Agent"}</p><p className="hidden text-xs text-zinc-500 sm:block">{view === "documents" ? "Indexing workspace" : "Public demo, no sign-up"}</p></div>
           </div>
           <div className="flex items-center gap-3"><span className="hidden items-center gap-2 text-xs text-zinc-500 sm:flex"><span className="size-2 rounded-full bg-emerald-400" /> Ready</span><Button variant="ghost" size="icon" onClick={() => setView(view === "chat" ? "documents" : "chat")} aria-label="Open documents"><Files size={18} /></Button><Button variant="ghost" size="icon" onClick={() => { setView("chat"); void startNewChat(); }} disabled={isLoading} aria-label="New chat"><SquarePen size={18} /></Button></div>
         </header>

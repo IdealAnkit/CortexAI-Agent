@@ -33,7 +33,7 @@ class DocumentIndexer:
         logger.info("Splitting PDF document_id=%s pages=%s", document_id, len(pages))
         chunks = await asyncio.to_thread(self._splitter.split, pages)
         if len(chunks) > self._max_chunks:
-            raise ValueError("This PDF has too much text for the free demo. Please try a shorter one.")
+            raise ValueError("This PDF has too much text for the free demo. The limit is about 20 full pages.")
         logger.info("Generating embeddings document_id=%s chunks=%s", document_id, len(chunks))
         embeddings = await self._embedding_factory().aembed_documents([chunk.page_content for chunk in chunks])
         logger.info("Saving vectors document_id=%s chunks=%s", document_id, len(chunks))

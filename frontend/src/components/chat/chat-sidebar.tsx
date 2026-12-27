@@ -55,7 +55,7 @@ export function ChatSidebar({ chats, activeThreadId, isLoading, onNewChat, onSel
             </div>
           ))}
         </nav>
-        <p className="border-t border-white/[0.08] px-2 pt-4 text-xs leading-5 text-zinc-600">Chats are saved locally to this CortexAI-Agent instance.</p>
+        <p className="border-t border-white/[0.08] px-2 pt-4 text-xs leading-5 text-zinc-600">Only this browser can see your chats. Please do not share private details.</p>
       </aside>
     </>
   );

@@ -1,4 +1,4 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
+const API_BASE_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
 const VISITOR_ID_KEY = "cortexai_visitor_id";
 
 // A random ID per browser, so each visitor only sees their own chats and documents.

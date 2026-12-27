@@ -101,7 +101,7 @@ Copy-Item .env.example .env
 `frontend/.env` defaults to the local API:
 
 ```dotenv
-VITE_API_BASE_URL=http://localhost:8000
+VITE_API_URL=http://localhost:8000
 ```
 
 ## 3. Run CortexAI-Agent
@@ -265,7 +265,7 @@ The RAG module separates retrieval (`rag/retriever.py`), prompt construction (`r
 ## Hosting
 
 - **API:** a Vercel project with the root directory `backend`. Vercel finds the FastAPI app in `app/main.py`.
-- **Site:** a Vercel project with the root directory `frontend`. `VITE_API_BASE_URL` points to the API.
+- **Site:** a Vercel project with the root directory `frontend`. `VITE_API_URL` points to the API.
 - **Database:** Neon Postgres. The tables are created when the API first starts.
 
 Set `FRONTEND_ORIGINS` in the API project to the address of the site. Daily limits (`DAILY_*`) stop visitors from using up the AI key.
